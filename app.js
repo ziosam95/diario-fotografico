@@ -148,8 +148,12 @@ async function route() {
   const hash = location.hash || '#/';
   let screen;
   let m;
-  if ((m = hash.match(/^#\/giorno\/(\d{4}-\d{2}-\d{2})$/)) && isValidISO(m[1])) screen = await renderDay(m[1]);
+  document.querySelector('.viewer')?.remove();
+  if (pinConfig() && !unlocked) screen = renderLock();
+  else if ((m = hash.match(/^#\/giorno\/(\d{4}-\d{2}-\d{2})$/)) && isValidISO(m[1])) screen = await renderDay(m[1]);
   else if (hash === '#/backup') screen = await renderBackup();
+  else if (hash === '#/pin') screen = renderPinSetup('set');
+  else if (hash === '#/pin/rimuovi') screen = renderPinSetup('remove');
   else if ((m = hash.match(/^#\/mese\/(\d{4})-(\d{2})$/))) screen = await renderMonth(+m[1], +m[2] - 1);
   else { const n = new Date(); screen = await renderMonth(n.getFullYear(), n.getMonth()); }
 
@@ -303,8 +307,8 @@ async function renderDay(date) {
       h('div', { class: 'blockhead' }, h('h2', {}, 'Le foto del giorno'), h('span', { class: 'muted small' }, list.length ? `${list.length}` : '')),
       grid, busy,
       h('div', { class: 'row' },
-        h('button', { class: 'btn', onclick: () => camInput.click() }, icon('camera'), 'Scatta'),
-        h('button', { class: 'btn', onclick: () => galInput.click() }, icon('gallery'), 'Dalla galleria')),
+        h('button', { class: 'btn', onclick: () => { pickingFiles = true; camInput.click(); } }, icon('camera'), 'Scatta'),
+        h('button', { class: 'btn', onclick: () => { pickingFiles = true; galInput.click(); } }, icon('gallery'), 'Dalla galleria')),
       camInput, galInput),
     h('div', { class: 'block paper' },
       h('div', { class: 'blockhead' }, h('h2', {}, 'La pagina'), status),
@@ -521,6 +525,7 @@ async function renderBackup() {
 
   const shareBtn = h('button', { class: 'btn', hidden: true, onclick: async () => {
     const f = new File([lastZip], fileName(), { type: 'application/zip' });
+    pickingFiles = true;
     try { await navigator.share({ files: [f], title: 'Backup del diario' }); } catch (e) { if (e.name !== 'AbortError') toast('Condivisione non riuscita'); }
   } }, 'Condividi (Drive, email…)');
 
@@ -553,8 +558,16 @@ async function renderBackup() {
   return h('section', { class: 'screen backup' },
     h('header', { class: 'topbar' },
       h('a', { class: 'iconbtn', href: '#/', 'aria-label': 'Torna al calendario' }, icon('back')),
-      h('h1', { class: 'brand small' }, 'Backup')),
+      h('h1', { class: 'brand small' }, 'Impostazioni')),
     info,
+    h('div', { class: 'block' },
+      h('h2', {}, 'Blocco con PIN'),
+      h('p', { class: 'muted' }, pinConfig()
+        ? '✓ Attivo: il diario chiede il PIN quando lo apri e dopo 1 minuto passato in un\'altra app.'
+        : 'Chiede un PIN di 4–6 cifre ogni volta che apri il diario.'),
+      pinConfig()
+        ? h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/pin' }, 'Cambia PIN'), h('a', { class: 'btn', href: '#/pin/rimuovi' }, 'Rimuovi PIN'))
+        : h('a', { class: 'btn wide', href: '#/pin' }, 'Imposta un PIN')),
     h('div', { class: 'block' },
       h('h2', {}, 'Salva una copia'),
       h('p', { class: 'muted' }, 'Il diario vive solo su questo telefono. Ogni tanto crea un backup e salvalo su Drive o sul PC: se cancelli i dati di Chrome o cambi telefono, lo potrai reimportare.'),
@@ -562,12 +575,163 @@ async function renderBackup() {
     h('div', { class: 'block' },
       h('h2', {}, 'Ripristina'),
       h('p', { class: 'muted' }, 'Scegli un file di backup del diario. Non cancella nulla: aggiunge solo ciò che manca.'),
-      h('button', { class: 'btn wide', onclick: () => importInput.click() }, 'Importa un backup'),
+      h('button', { class: 'btn wide', onclick: () => { pickingFiles = true; importInput.click(); } }, 'Importa un backup'),
       importInput),
   );
 }
 
+/* ---------- Blocco con PIN ----------
+   Il PIN non viene mai salvato: si salva solo un'impronta (PBKDF2-SHA256 con sale casuale). */
+
+const PIN_KEY = 'diario-pin';
+const FAIL_KEY = 'diario-pin-fails';
+const LOCK_AFTER = 60 * 1000;          // si richiude dopo 1 minuto in background
+let unlocked = false;
+let hiddenAt = null;
+let pickingFiles = false;              // fotocamera/galleria aperte: non bloccare al ritorno
+
+const b64e = (u8) => btoa(String.fromCharCode(...u8));
+const b64d = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+function pinConfig() { try { return JSON.parse(localStorage.getItem(PIN_KEY)); } catch { return null; } }
+function fails() { try { return JSON.parse(localStorage.getItem(FAIL_KEY)) || { count: 0, until: 0 }; } catch { return { count: 0, until: 0 }; } }
+
+async function derive(pin, salt, iterations) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
+  return b64e(new Uint8Array(bits));
+}
+async function setPin(pin) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iter = 200000;
+  const hash = await derive(pin, salt, iter);
+  localStorage.setItem(PIN_KEY, JSON.stringify({ v: 1, salt: b64e(salt), iter, hash, len: pin.length }));
+  localStorage.removeItem(FAIL_KEY);
+}
+async function checkPin(pin) {
+  const c = pinConfig();
+  if (!c) return true;
+  return (await derive(pin, b64d(c.salt), c.iter)) === c.hash;
+}
+
+/** Tastierino numerico. fixedLen: invia da solo a quella lunghezza; altrimenti 4–6 cifre + OK.
+    onSubmit(pin) restituisce un messaggio d'errore oppure niente. */
+function pinPad({ fixedLen = null, onSubmit }) {
+  let value = '', busy = false;
+  const dots = h('div', { class: 'pin-dots', 'aria-hidden': 'true' });
+  const msg = h('p', { class: 'pin-msg', role: 'alert' });
+  const okBtn = fixedLen ? null : h('button', { class: 'key ok', onclick: () => submit() }, 'OK');
+  const draw = () => {
+    const n = fixedLen || Math.max(4, value.length);
+    dots.replaceChildren(...Array.from({ length: n }, (_, i) => h('span', { class: i < value.length ? 'on' : '' })));
+    if (okBtn) okBtn.disabled = value.length < 4;
+  };
+  const submit = async () => {
+    if (busy || value.length < 4) return;
+    busy = true;
+    const err = await onSubmit(value);
+    busy = false;
+    if (err) {
+      msg.textContent = err; value = ''; draw();
+      dots.classList.remove('shake'); void dots.offsetWidth; dots.classList.add('shake');
+      navigator.vibrate?.(120);
+    }
+  };
+  const press = (d) => {
+    if (busy || value.length >= 6) return;
+    msg.textContent = ''; value += d; draw();
+    if (fixedLen && value.length === fixedLen) setTimeout(submit, 120);
+  };
+  const del = () => { if (!busy) { value = value.slice(0, -1); draw(); } };
+  const key = (d) => h('button', { class: 'key', onclick: () => press(d) }, d);
+  const root = h('div', { class: 'pinpad' }, dots, msg,
+    h('div', { class: 'keypad' },
+      ...'123456789'.split('').map(key),
+      okBtn || h('span'),
+      key('0'),
+      h('button', { class: 'key fn', 'aria-label': 'Cancella cifra', onclick: del }, '⌫')));
+  const onKey = (e) => {
+    if (!root.isConnected) return document.removeEventListener('keydown', onKey);
+    if (/^\d$/.test(e.key)) press(e.key);
+    else if (e.key === 'Backspace') del();
+    else if (e.key === 'Enter') submit();
+  };
+  document.addEventListener('keydown', onKey);
+  leaveHooks.push(() => document.removeEventListener('keydown', onKey));
+  draw();
+  return root;
+}
+
+function renderLock() {
+  const c = pinConfig();
+  return h('section', { class: 'screen lock' },
+    h('div', { class: 'lock-head' },
+      h('img', { src: 'icons/icon-192.png', alt: '', class: 'lock-logo' }),
+      h('h1', { class: 'brand' }, 'Diario'),
+      h('p', { class: 'muted' }, 'Inserisci il PIN')),
+    pinPad({ fixedLen: c.len, onSubmit: async (pin) => {
+      const f = fails();
+      if (f.until > Date.now()) return `Troppi tentativi: riprova tra ${Math.ceil((f.until - Date.now()) / 1000)} secondi.`;
+      if (await checkPin(pin)) { localStorage.removeItem(FAIL_KEY); unlocked = true; route(); return; }
+      const count = f.count + 1;
+      const until = count >= 5 ? Date.now() + 30000 * (count - 4) : 0;   // 30s, 60s, 90s…
+      localStorage.setItem(FAIL_KEY, JSON.stringify({ count, until }));
+      return until ? `PIN errato. Riprova tra ${Math.round((until - Date.now()) / 1000)} secondi.` : 'PIN errato';
+    } }),
+    h('button', { class: 'linkbtn', onclick: forgotPin }, 'PIN dimenticato?'));
+}
+
+async function forgotPin() {
+  if (!confirm('Il PIN non si può recuperare.\n\nL\'unico modo per rientrare è CANCELLARE tutto il diario su questo telefono (pagine e foto). Se hai un backup, dopo potrai reimportarlo.\n\nContinuare?')) return;
+  const word = prompt('Per confermare la cancellazione scrivi CANCELLA');
+  if ((word || '').trim().toUpperCase() !== 'CANCELLA') return;
+  const d = await db(); d.close(); dbPromise = null;
+  await new Promise((res, rej) => { const r = indexedDB.deleteDatabase(DB_NAME); r.onsuccess = res; r.onblocked = res; r.onerror = () => rej(r.error); });
+  localStorage.removeItem(PIN_KEY); localStorage.removeItem(FAIL_KEY);
+  unlocked = true;
+  toast('Diario cancellato');
+  if (location.hash && location.hash !== '#/') go('#/', true); else route();
+}
+
+function renderPinSetup(mode) {
+  const current = pinConfig();
+  const body = h('div', { class: 'pin-body' });
+  const title = mode === 'remove' ? 'Rimuovi PIN' : current ? 'Cambia PIN' : 'Imposta un PIN';
+  const step = (text, pad) => body.replaceChildren(h('p', { class: 'pin-title' }, text), pad);
+  let first = '';
+
+  const askNew = () => step('Scegli un PIN di 4–6 cifre', pinPad({ onSubmit: (pin) => { first = pin; askConfirm(); } }));
+  const askConfirm = () => step('Ripeti il PIN per conferma', pinPad({ fixedLen: first.length, onSubmit: async (pin) => {
+    if (pin !== first) { setTimeout(askNew, 1100); return 'I due PIN non coincidono: ricomincia.'; }
+    await setPin(pin); unlocked = true;
+    toast(current ? 'PIN cambiato' : 'PIN attivato'); go('#/backup', true);
+  } }));
+  const askCurrent = (next) => step('Inserisci il PIN attuale', pinPad({ fixedLen: current.len, onSubmit: async (pin) => {
+    if (!(await checkPin(pin))) return 'PIN errato';
+    next();
+  } }));
+
+  if (mode === 'remove') {
+    if (!current) { setTimeout(() => go('#/backup', true)); }
+    else askCurrent(() => { localStorage.removeItem(PIN_KEY); localStorage.removeItem(FAIL_KEY); toast('PIN rimosso'); go('#/backup', true); });
+  } else if (current) askCurrent(askNew);
+  else askNew();
+
+  return h('section', { class: 'screen lock' },
+    h('header', { class: 'topbar' },
+      h('a', { class: 'iconbtn', href: '#/backup', 'aria-label': 'Annulla' }, icon('back')),
+      h('h1', { class: 'brand small' }, title)),
+    body);
+}
+
 /* ---------- Avvio ---------- */
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  const away = hiddenAt ? Date.now() - hiddenAt : 0;
+  hiddenAt = null;
+  if (pickingFiles) { pickingFiles = false; return; }
+  if (pinConfig() && unlocked && away > LOCK_AFTER) { unlocked = false; route(); }
+});
 
 window.addEventListener('hashchange', route);
 route();
