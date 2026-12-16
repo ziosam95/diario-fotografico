@@ -6,6 +6,9 @@
   --line: #e6ddd0;
   --accent: #c0643b;
   --accent-soft: #f3dfd3;
+  --accent2: #3f6f68;       /* verde salvia-petrolio, complementare al terracotta */
+  --accent2-soft: #dde9e5;
+  --on-accent2: #ffffff;
   --shadow: 0 1px 2px rgba(60, 40, 20, .06), 0 4px 14px rgba(60, 40, 20, .06);
   --radius: 14px;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
@@ -16,6 +19,7 @@
   :root {
     --bg: #1d1a17; --paper: #262220; --ink: #efe7dc; --muted: #a39686; --line: #3a342f;
     --accent: #e0875d; --accent-soft: #3d2a20; --shadow: 0 1px 2px rgba(0,0,0,.3);
+    --accent2: #7fb3a8; --accent2-soft: #223330; --on-accent2: #142320;
   }
 }
 
@@ -75,7 +79,9 @@ h1, h2 { margin: 0; font-weight: 600; }
   border: 1px solid var(--line); background: var(--paper); font-weight: 600; box-shadow: var(--shadow);
 }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.reflect { background: var(--accent2); border-color: var(--accent2); color: var(--on-accent2); }
 .btn.wide { display: flex; width: 100%; margin-top: 14px; }
+.btn.primary.wide + .btn.wide { margin-top: 10px; }
 .btn:disabled { opacity: .6; }
 .btn:active { transform: translateY(1px); }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
@@ -117,6 +123,24 @@ h1, h2 { margin: 0; font-weight: 600; }
   font: 18px/30px var(--serif); color: var(--ink); padding: 0; overflow: hidden;
 }
 .page::placeholder { color: var(--muted); }
+
+/* Riflessione del giorno */
+.eyebrow.alt { color: var(--accent2); }
+.quote { margin: 0 0 18px; padding: 2px 0 2px 16px; border-left: 3px solid var(--accent2); }
+.quote p { margin: 0 0 8px; font: italic 21px/1.5 var(--serif); }
+.quote cite { font-style: normal; font-size: 13px; color: var(--muted); }
+.todaybox { background: var(--accent2-soft); border-radius: var(--radius); padding: 12px 16px; margin-bottom: 22px; }
+.todaybox p { margin: 4px 0 0; font-family: var(--serif); font-size: 17px; }
+.intent {
+  width: 100%; margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  background: transparent; color: var(--ink); font: 17px/1.5 var(--serif); resize: vertical;
+}
+.intent:focus { outline: 2px solid var(--accent2); outline-offset: 1px; }
+.reflection .paper { padding-bottom: 14px; }
+.reflection .paper p { margin: 0; }
+.reflection .link { color: var(--accent2); font-weight: 600; text-decoration: underline; }
+.evening ul { margin: 8px 0 0; padding-left: 20px; font-family: var(--serif); font-size: 17px; }
+.evening li { margin-bottom: 4px; }
 
 /* Visore foto */
 .viewer {

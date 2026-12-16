@@ -115,6 +115,7 @@ const ICONS = {
   backup: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+  sun: '<svg viewBox="0 0 24 24"><path d="M3 18h18M7 18a5 5 0 0 1 10 0"/><path d="M12 6v3M5.6 9.6l2 2M18.4 9.6l-2 2M3 14h2M19 14h2"/></svg>',
 };
 const icon = (name) => h('span', { class: 'icon', 'aria-hidden': 'true', html: ICONS[name] });
 
@@ -151,6 +152,7 @@ async function route() {
   document.querySelector('.viewer')?.remove();
   if (pinConfig() && !unlocked) screen = renderLock();
   else if ((m = hash.match(/^#\/giorno\/(\d{4}-\d{2}-\d{2})$/)) && isValidISO(m[1])) screen = await renderDay(m[1]);
+  else if ((m = hash.match(/^#\/riflessione(?:\/(\d{1,2}))?$/))) screen = renderReflection(m[1] ? +m[1] : null);
   else if (hash === '#/backup') screen = await renderBackup();
   else if (hash === '#/pin') screen = renderPinSetup('set');
   else if (hash === '#/pin/rimuovi') screen = renderPinSetup('remove');
@@ -217,6 +219,7 @@ async function renderMonth(y, m) {
     grid,
     h('p', { class: 'muted center small' }, filled === 0 ? 'Nessuna pagina in questo mese.' : filled === 1 ? '1 giorno con ricordi in questo mese' : `${filled} giorni con ricordi in questo mese`),
     h('a', { class: 'btn primary wide', href: `#/giorno/${today}` }, 'Scrivi la pagina di oggi'),
+    h('a', { class: 'btn reflect wide', href: '#/riflessione' }, icon('sun'), 'La riflessione del giorno'),
   );
 
   // "Un anno fa oggi"
@@ -315,6 +318,65 @@ async function renderDay(date) {
       area),
   );
   onSwipe(screen, () => go(`#/giorno/${addDays(date, 1)}`, true), () => go(`#/giorno/${addDays(date, -1)}`, true));
+  return screen;
+}
+
+/* ---------- Schermata: riflessione del giorno ---------- */
+
+/** Numero 1..N della riflessione di oggi: cambia ogni giorno e ricomincia a ciclo. */
+function todayReflection() {
+  const n = new Date();
+  const doy = Math.floor((Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) - Date.UTC(n.getFullYear(), 0, 1)) / 864e5);
+  return (doy % RIFLESSIONI.length) + 1;
+}
+
+function renderReflection(num) {
+  const total = RIFLESSIONI.length;
+  const todayNum = todayReflection();
+  const k = num >= 1 && num <= total ? num : todayNum;
+  const r = RIFLESSIONI[k - 1];
+  const isToday = k === todayNum;
+  const at = (d) => `#/riflessione/${((k - 1 + d + total) % total) + 1}`;
+
+  // Intenzione: si aggiunge in fondo alla pagina di oggi del diario
+  const intent = h('textarea', { class: 'intent', rows: 3, placeholder: 'Oggi voglio…', 'aria-label': 'La tua intenzione per oggi' });
+  const saved = h('p', { class: 'small muted', role: 'status' });
+  const saveBtn = h('button', { class: 'btn reflect wide', onclick: async () => {
+    const text = intent.value.trim();
+    if (!text) { intent.focus(); return; }
+    saveBtn.disabled = true;
+    const today = todayISO();
+    const cur = await getDay(today);
+    const line = `Intenzione del mattino («${r.titolo}»): ${text}`;
+    await saveText(today, cur?.text ? `${cur.text}\n\n${line}` : line);
+    intent.value = '';
+    saved.replaceChildren('Salvata nella pagina di oggi. ', h('a', { class: 'link', href: `#/giorno/${today}` }, 'Apri la pagina'));
+    saveBtn.disabled = false;
+    toast('Intenzione salvata');
+  } }, 'Salva nella pagina di oggi');
+
+  const screen = h('section', { class: 'screen reflection' },
+    h('header', { class: 'topbar' },
+      h('a', { class: 'iconbtn', href: '#/', 'aria-label': 'Torna al calendario' }, icon('back')),
+      h('div', { class: 'daynav' },
+        h('button', { class: 'iconbtn', 'aria-label': 'Riflessione precedente', onclick: () => go(at(-1), true) }, icon('prev')),
+        h('button', { class: 'iconbtn', 'aria-label': 'Riflessione successiva', onclick: () => go(at(1), true) }, icon('next')))),
+    h('div', { class: 'dayhead' },
+      h('div', { class: 'eyebrow alt' }, `${isToday ? 'La riflessione di oggi' : `Riflessione ${k} di ${total}`} · ${r.tema}`),
+      h('h1', { class: 'daytitle' }, r.titolo)),
+    h('blockquote', { class: 'quote' }, h('p', {}, `“${r.testo}”`), h('cite', {}, r.fonte)),
+    h('div', { class: 'todaybox' }, h('div', { class: 'eyebrow alt' }, 'Per oggi'), h('p', {}, r.oggi)),
+    h('div', { class: 'block paper' },
+      h('div', { class: 'blockhead' }, h('h2', {}, 'La tua intenzione per oggi')),
+      h('p', { class: 'small muted' }, 'Riscrivi l\'insegnamento con parole tue, o decidi dove lo metterai in pratica.'),
+      intent, saveBtn, saved),
+    h('div', { class: 'block evening' },
+      h('h2', {}, 'Questa sera'),
+      h('p', { class: 'small muted' }, 'L\'esame della giornata di Seneca (Sull\'ira, III, 36):'),
+      h('ul', {}, h('li', {}, 'Quale difetto ho curato oggi?'), h('li', {}, 'Quale debolezza ho affrontato?'), h('li', {}, 'In cosa sono stato migliore?'))),
+    isToday ? null : h('a', { class: 'btn wide', href: '#/riflessione' }, 'Torna alla riflessione di oggi'),
+  );
+  onSwipe(screen, () => go(at(1), true), () => go(at(-1), true));
   return screen;
 }
 

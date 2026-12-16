@@ -1,6 +1,6 @@
 // Funziona offline: prova prima la rete (così prendi gli aggiornamenti), altrimenti usa la copia salvata.
-const CACHE = 'diario-v3';
-const SHELL = ['./', 'index.html', 'app.js', 'style.css', 'manifest.webmanifest',
+const CACHE = 'diario-v4';
+const SHELL = ['./', 'index.html', 'riflessioni.js', 'app.js', 'style.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
