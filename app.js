@@ -52,8 +52,13 @@ function saveText(date, text) {
   });
 }
 
-const getPhotos = (date) => tx('photos', 'readonly', (t) => req(t.objectStore('photos').index('date').getAll(date)));
+/* Ordine delle foto di un giorno: `pos` se l'utente ha scelto la prima foto, altrimenti l'ordine di inserimento */
+const sortKey = (p) => p.pos ?? p.id;
+const byOrder = (a, b) => sortKey(a) - sortKey(b);
+
+const getPhotos = (date) => tx('photos', 'readonly', (t) => req(t.objectStore('photos').index('date').getAll(date)).then((l) => l.sort(byOrder)));
 const addPhoto = (p) => tx('photos', 'readwrite', (t) => req(t.objectStore('photos').add(p)));
+const updatePhoto = (p) => tx('photos', 'readwrite', (t) => req(t.objectStore('photos').put(p)));
 const deletePhoto = (id) => tx('photos', 'readwrite', (t) => t.objectStore('photos').delete(id));
 
 /** Per un intervallo di date: { 'YYYY-MM-DD': { text: bool, thumb: Blob|null } } */
@@ -63,12 +68,14 @@ function summary(from, to) {
     const out = {};
     const get = (d) => (out[d] ||= { text: false, thumb: null });
     const p1 = req(t.objectStore('days').getAllKeys(range)).then((keys) => keys.forEach((k) => { get(k).text = true; }));
+    const firstKey = {};                     // per ogni giorno, la prima foto secondo l'ordine scelto
     const p2 = new Promise((res, rej) => {
-      const c = t.objectStore('photos').index('date').openCursor(range, 'nextunique');
+      const c = t.objectStore('photos').index('date').openCursor(range);
       c.onsuccess = () => {
         const cur = c.result;
         if (!cur) return res();
-        get(cur.key).thumb = cur.value.thumb;
+        const k = sortKey(cur.value);
+        if (!(cur.key in firstKey) || k < firstKey[cur.key]) { firstKey[cur.key] = k; get(cur.key).thumb = cur.value.thumb; }
         cur.continue();
       };
       c.onerror = () => rej(c.error);
@@ -115,6 +122,7 @@ const ICONS = {
   backup: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v3h16v-3"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
   sun: '<svg viewBox="0 0 24 24"><path d="M3 18h18M7 18a5 5 0 0 1 10 0"/><path d="M12 6v3M5.6 9.6l2 2M18.4 9.6l-2 2M3 14h2M19 14h2"/></svg>',
 };
 const icon = (name) => h('span', { class: 'icon', 'aria-hidden': 'true', html: ICONS[name] });
@@ -270,9 +278,11 @@ async function renderDay(date) {
   const list = photos.slice();
   const drawPhotos = () => {
     grid.replaceChildren(...list.map((p, i) =>
-      h('button', { class: 'thumb', 'aria-label': `Apri foto ${i + 1}`, onclick: () => openViewer(list, i, async (removed) => {
-        list.splice(list.indexOf(removed), 1); drawPhotos();
-      }) }, h('img', { src: blobURL(p.thumb), alt: '' }))));
+      h('button', { class: i === 0 && list.length > 1 ? 'thumb first' : 'thumb', 'aria-label': i === 0 ? 'Apri foto 1, la prima del giorno' : `Apri foto ${i + 1}`,
+        onclick: () => openViewer(list, i,
+          (removed) => { list.splice(list.indexOf(removed), 1); drawPhotos(); },
+          (chosen) => { list.splice(list.indexOf(chosen), 1); list.unshift(chosen); drawPhotos(); }) },
+      h('img', { src: blobURL(p.thumb), alt: '' }))));
     grid.classList.toggle('none', list.length === 0);
   };
   drawPhotos();
@@ -381,11 +391,22 @@ function renderReflection(num) {
 }
 
 /* Visore a tutto schermo */
-function openViewer(list, index, onDelete) {
+function openViewer(list, index, onDelete, onFirst) {
   let i = index;
   const img = h('img', { alt: '' });
   const counter = h('span', { class: 'small' });
-  const show = () => { img.src = blobURL(list[i].full); counter.textContent = `${i + 1} / ${list.length}`; };
+  // "Metti per prima": la foto diventa la prima del giorno e la copertina nel calendario
+  const firstBtn = h('button', { class: 'iconbtn light', 'aria-label': 'Metti come prima foto del giorno', onclick: async () => {
+    const chosen = list[i];
+    chosen.pos = Math.min(...list.map(sortKey)) - 1;
+    await updatePhoto(chosen);
+    onFirst(chosen);                 // sposta la foto in testa alla lista condivisa
+    i = 0; show(); toast('Ora è la prima foto del giorno');
+  } }, icon('star'));
+  const show = () => {
+    img.src = blobURL(list[i].full); counter.textContent = `${i + 1} / ${list.length}`;
+    firstBtn.hidden = i === 0;
+  };
   const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
   const step = (d) => { if (list.length > 1) { i = (i + d + list.length) % list.length; show(); } };
   const onKey = (e) => { if (e.key === 'Escape') close(); if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1); };
@@ -393,12 +414,13 @@ function openViewer(list, index, onDelete) {
     h('div', { class: 'viewer-bar' },
       h('button', { class: 'iconbtn light', 'aria-label': 'Chiudi', onclick: close }, icon('close')),
       counter,
+      h('div', { class: 'viewer-actions' }, firstBtn,
       h('button', { class: 'iconbtn light', 'aria-label': 'Elimina foto', onclick: async () => {
         if (!confirm('Eliminare questa foto dal diario?')) return;
         const removed = list[i];
         await deletePhoto(removed.id);
         close(); onDelete(removed); toast('Foto eliminata');
-      } }, icon('trash'))),
+      } }, icon('trash')))),
     img,
     list.length > 1 ? h('button', { class: 'viewer-nav left', 'aria-label': 'Foto precedente', onclick: () => step(-1) }, icon('prev')) : null,
     list.length > 1 ? h('button', { class: 'viewer-nav right', 'aria-label': 'Foto successiva', onclick: () => step(1) }, icon('next')) : null);
@@ -521,6 +543,8 @@ async function readZip(file) {
 async function exportBackup(progress) {
   const { days, photos } = await tx(['days', 'photos'], 'readonly', (t) =>
     Promise.all([req(t.objectStore('days').getAll()), req(t.objectStore('photos').getAll())]).then(([days, photos]) => ({ days, photos })));
+  // Nel backup le foto di ogni giorno sono in ordine: all'import la prima resta la prima
+  photos.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : byOrder(a, b)));
   const meta = {
     app: 'diario-fotografico', version: 1, exported: new Date().toISOString(),
     days,
