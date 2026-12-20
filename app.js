@@ -44,13 +44,24 @@ async function tx(stores, mode, fn) {
 
 const getDay = (date) => tx('days', 'readonly', (t) => req(t.objectStore('days').get(date)));
 
-function saveText(date, text) {
+/* Ogni giorno: { date, text, grateful: [..], updated }. Cambia solo i campi passati; se resta tutto vuoto, il giorno si cancella. */
+const hasGrateful = (g) => Array.isArray(g) && g.some((x) => x.trim());
+function saveDay(date, patch) {
   return tx('days', 'readwrite', (t) => {
     const s = t.objectStore('days');
-    if (text.trim()) s.put({ date, text, updated: Date.now() });
-    else s.delete(date);
+    s.get(date).onsuccess = (e) => {
+      const next = { text: '', ...e.target.result, ...patch, date, updated: Date.now() };
+      if (Array.isArray(next.grateful)) {
+        const g = next.grateful.slice();
+        while (g.length && !g[g.length - 1].trim()) g.pop();   // via le righe vuote in fondo
+        if (g.length) next.grateful = g; else delete next.grateful;
+      }
+      if (next.text.trim() || hasGrateful(next.grateful)) s.put(next);
+      else s.delete(date);
+    };
   });
 }
+const saveText = (date, text) => saveDay(date, { text });
 
 /* Ordine delle foto di un giorno: `pos` se l'utente ha scelto la prima foto, altrimenti l'ordine di inserimento */
 const sortKey = (p) => p.pos ?? p.id;
@@ -244,7 +255,7 @@ async function renderMonth(y, m) {
       agoPhotos[0] ? h('img', { src: blobURL(agoPhotos[0].thumb), alt: '' }) : null,
       h('div', {},
         h('div', { class: 'eyebrow' }, 'Un anno fa oggi'),
-        h('div', { class: 'memory-text' }, agoDay?.text ? agoDay.text.slice(0, 140) : `${agoPhotos.length} foto`)));
+        h('div', { class: 'memory-text' }, agoDay?.text ? agoDay.text.slice(0, 140) : hasGrateful(agoDay?.grateful) ? `Grato per: ${agoDay.grateful.filter((x) => x.trim()).join(', ')}`.slice(0, 140) : `${agoPhotos.length} foto`)));
     screen.append(card);
   }
 
@@ -277,6 +288,41 @@ async function renderDay(date) {
   document.addEventListener('visibilitychange', onHide);
   leaveHooks.push(async () => { document.removeEventListener('visibilitychange', onHide); await flush(); });
   requestAnimationFrame(autosize);
+
+  // --- Oggi sono grato per: 3 righe numerate, se ne possono aggiungere altre ---
+  const gStatus = h('span', { class: 'status muted small' });
+  const gList = h('ol', { class: 'grateful' });
+  const gInputs = [];
+  let gTimer = null, gDirty = false;
+  const gFlush = async () => {
+    clearTimeout(gTimer); gTimer = null;
+    if (!gDirty) return;
+    gDirty = false;
+    await saveDay(date, { grateful: gInputs.map((x) => x.value) });
+    gStatus.textContent = `Salvato · ${fmtTime.format(Date.now())}`;
+  };
+  const addRow = (value = '', focus = false) => {
+    const n = gInputs.length + 1;
+    const input = h('input', { type: 'text', class: 'grateful-input', maxlength: 300, enterkeyhint: 'next',
+      placeholder: n === 1 ? 'Una cosa bella di oggi…' : '', 'aria-label': `Cosa per cui sei grato, numero ${n}` });
+    input.value = value;
+    input.addEventListener('input', () => { gDirty = true; gStatus.textContent = 'Salvataggio…'; clearTimeout(gTimer); gTimer = setTimeout(gFlush, 700); });
+    input.addEventListener('blur', gFlush);
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const i = gInputs.indexOf(input);
+      if (gInputs[i + 1]) gInputs[i + 1].focus(); else addRow('', true);
+    });
+    gInputs.push(input);
+    gList.append(h('li', {}, h('span', { class: 'grateful-n', 'aria-hidden': 'true' }, `${n}.`), input));
+    if (focus) input.focus();
+  };
+  const savedG = day?.grateful || [];
+  for (let k = 0; k < Math.max(3, savedG.length); k++) addRow(savedG[k] || '');
+  const gHide = () => { if (document.visibilityState === 'hidden') gFlush(); };
+  document.addEventListener('visibilitychange', gHide);
+  leaveHooks.push(async () => { document.removeEventListener('visibilitychange', gHide); await gFlush(); });
 
   // --- Foto ---
   const grid = h('div', { class: 'photos' });
@@ -360,6 +406,10 @@ async function renderDay(date) {
     h('div', { class: 'block paper' },
       h('div', { class: 'blockhead' }, h('h2', {}, 'La pagina'), status),
       area),
+    h('div', { class: 'block paper grateful-block' },
+      h('div', { class: 'blockhead' }, h('h2', {}, 'Oggi sono grato per'), gStatus),
+      gList,
+      h('button', { class: 'addrow', onclick: () => addRow('', true) }, '+ Aggiungi una riga')),
   );
   onSwipe(screen, () => go(`#/giorno/${addDays(date, 1)}`, true), () => go(`#/giorno/${addDays(date, -1)}`, true));
   return screen;
@@ -600,10 +650,16 @@ async function importBackup(file, progress) {
   for (const d of meta.days) {
     if (!isValidISO(d.date) || typeof d.text !== 'string') continue;
     const cur = await getDay(d.date);
-    if (!cur) { await saveText(d.date, d.text); daysAdded++; }
-    else if (cur.text.trim() !== d.text.trim() && !cur.text.includes(d.text.trim())) {
-      await saveText(d.date, `${cur.text}\n\n— dal backup —\n${d.text}`); daysAdded++;
+    const g = Array.isArray(d.grateful) ? d.grateful.filter((x) => typeof x === 'string') : [];
+    if (!cur) { await saveDay(d.date, { text: d.text, grateful: g }); daysAdded++; continue; }
+    let changed = false;
+    if (cur.text.trim() !== d.text.trim() && !cur.text.includes(d.text.trim())) {
+      await saveText(d.date, `${cur.text}\n\n— dal backup —\n${d.text}`); changed = true;
     }
+    const mine = (cur.grateful || []).filter((x) => x.trim());
+    const extra = g.filter((x) => x.trim() && !mine.includes(x));
+    if (extra.length) { await saveDay(d.date, { grateful: [...mine, ...extra] }); changed = true; }
+    if (changed) daysAdded++;
   }
   for (let k = 0; k < meta.photos.length; k++) {
     const p = meta.photos[k];
