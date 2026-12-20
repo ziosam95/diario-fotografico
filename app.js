@@ -59,6 +59,11 @@ const byOrder = (a, b) => sortKey(a) - sortKey(b);
 const getPhotos = (date) => tx('photos', 'readonly', (t) => req(t.objectStore('photos').index('date').getAll(date)).then((l) => l.sort(byOrder)));
 const addPhoto = (p) => tx('photos', 'readwrite', (t) => req(t.objectStore('photos').add(p)));
 const updatePhoto = (p) => tx('photos', 'readwrite', (t) => req(t.objectStore('photos').put(p)));
+/* Salva l'ordine attuale: posizione 0, 1, 2… (la prima è la copertina del giorno) */
+const savePhotoOrder = (list) => tx('photos', 'readwrite', (t) => {
+  const st = t.objectStore('photos');
+  list.forEach((p, k) => { if (p.pos !== k) { p.pos = k; st.put(p); } });
+});
 const deletePhoto = (id) => tx('photos', 'readwrite', (t) => t.objectStore('photos').delete(id));
 
 /** Per un intervallo di date: { 'YYYY-MM-DD': { text: bool, thumb: Blob|null } } */
@@ -276,9 +281,38 @@ async function renderDay(date) {
   // --- Foto ---
   const grid = h('div', { class: 'photos' });
   const list = photos.slice();
+  let ordering = false;
+  const countEl = h('span', { class: 'muted small' });
+  const orderBtn = h('button', { class: 'orderbtn', onclick: () => { ordering = !ordering; drawPhotos(); } });
+  const orderHint = h('p', { class: 'small muted order-hint' }, 'Usa le frecce per spostare le foto. La prima è la copertina del giorno nel calendario: tocca ★ per mettere una foto al primo posto.');
+  const move = async (from, to) => {
+    if (to < 0 || to >= list.length) return;
+    const [p] = list.splice(from, 1); list.splice(to, 0, p);
+    drawPhotos();
+    try { await savePhotoOrder(list); } catch (e) { console.error(e); toast('Ordine non salvato, riprova'); }
+  };
   const drawPhotos = () => {
+    countEl.textContent = list.length ? String(list.length) : '';
+    orderBtn.hidden = list.length < 2;
+    if (list.length < 2) ordering = false;
+    orderBtn.textContent = ordering ? 'Fatto' : 'Riordina';
+    orderBtn.classList.toggle('on', ordering);
+    orderHint.hidden = !ordering;
+    grid.classList.toggle('ordering', ordering);
+    if (ordering) {
+      grid.replaceChildren(...list.map((p, i) => h('div', { class: 'thumb edit' + (i === 0 ? ' first' : '') },
+        h('img', { src: blobURL(p.thumb), alt: `Foto ${i + 1}` }),
+        h('span', { class: 'ord-n' }, i + 1),
+        i === 0 ? h('span', { class: 'cover-tag' }, '★ Copertina')
+          : h('button', { class: 'ord-btn star', 'aria-label': `Metti la foto ${i + 1} come copertina`, onclick: () => move(i, 0) }, '★'),
+        h('div', { class: 'ord-arrows' },
+          h('button', { class: 'ord-btn', disabled: i === 0, 'aria-label': `Sposta la foto ${i + 1} prima`, onclick: () => move(i, i - 1) }, icon('prev')),
+          h('button', { class: 'ord-btn', disabled: i === list.length - 1, 'aria-label': `Sposta la foto ${i + 1} dopo`, onclick: () => move(i, i + 1) }, icon('next'))))));
+      grid.classList.remove('none');
+      return;
+    }
     grid.replaceChildren(...list.map((p, i) =>
-      h('button', { class: i === 0 && list.length > 1 ? 'thumb first' : 'thumb', 'aria-label': i === 0 ? 'Apri foto 1, la prima del giorno' : `Apri foto ${i + 1}`,
+      h('button', { class: i === 0 && list.length > 1 ? 'thumb first' : 'thumb', 'aria-label': i === 0 ? 'Apri foto 1, la copertina del giorno' : `Apri foto ${i + 1}`,
         onclick: () => openViewer(list, i,
           (removed) => { list.splice(list.indexOf(removed), 1); drawPhotos(); },
           (chosen) => { list.splice(list.indexOf(chosen), 1); list.unshift(chosen); drawPhotos(); }) },
@@ -317,8 +351,8 @@ async function renderDay(date) {
       h('div', { class: 'eyebrow' }, isToday ? 'Oggi' : date < todayISO() ? 'Ricordo' : 'In programma'),
       h('h1', { class: 'daytitle' }, cap(fmtLong.format(parseISO(date))))),
     h('div', { class: 'block' },
-      h('div', { class: 'blockhead' }, h('h2', {}, 'Le foto del giorno'), h('span', { class: 'muted small' }, list.length ? `${list.length}` : '')),
-      grid, busy,
+      h('div', { class: 'blockhead' }, h('h2', {}, 'Le foto del giorno'), h('div', { class: 'blockhead-right' }, countEl, orderBtn)),
+      orderHint, grid, busy,
       h('div', { class: 'row' },
         h('button', { class: 'btn', onclick: () => { pickingFiles = true; camInput.click(); } }, icon('camera'), 'Scatta'),
         h('button', { class: 'btn', onclick: () => { pickingFiles = true; galInput.click(); } }, icon('gallery'), 'Dalla galleria')),
@@ -398,9 +432,8 @@ function openViewer(list, index, onDelete, onFirst) {
   // "Metti per prima": la foto diventa la prima del giorno e la copertina nel calendario
   const firstBtn = h('button', { class: 'iconbtn light', 'aria-label': 'Metti come prima foto del giorno', onclick: async () => {
     const chosen = list[i];
-    chosen.pos = Math.min(...list.map(sortKey)) - 1;
-    await updatePhoto(chosen);
     onFirst(chosen);                 // sposta la foto in testa alla lista condivisa
+    await savePhotoOrder(list);
     i = 0; show(); toast('Ora è la prima foto del giorno');
   } }, icon('star'));
   const show = () => {

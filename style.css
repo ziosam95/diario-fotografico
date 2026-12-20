@@ -116,7 +116,7 @@ h1, h2 { margin: 0; font-weight: 600; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .thumb.first { position: relative; }
 .thumb.first::after {
-  content: "Prima"; position: absolute; left: 6px; bottom: 6px; padding: 1px 8px; border-radius: 999px;
+  content: "Copertina"; position: absolute; left: 6px; bottom: 6px; padding: 1px 8px; border-radius: 999px;
   background: rgba(0,0,0,.55); color: #fff; font-size: 11px; font-weight: 600;
 }
 .viewer-actions { display: flex; }
@@ -208,3 +208,19 @@ h1, h2 { margin: 0; font-weight: 600; }
 .key.ok { background: var(--accent); color: #fff; font: 600 16px var(--sans); }
 .key.ok:disabled { opacity: .35; }
 .linkbtn { margin: auto auto 8px; padding: 14px; border: 0; background: none; color: var(--muted); font-size: 14px; text-decoration: underline; cursor: pointer; }
+
+/* Riordino delle foto del giorno */
+.blockhead-right { display: flex; align-items: baseline; gap: 12px; }
+.orderbtn { border: 0; background: none; padding: 6px 2px; color: var(--accent); font-weight: 650; font-size: 14px; cursor: pointer; }
+.orderbtn.on { color: var(--ink); }
+.order-hint { margin: -4px 0 10px; }
+.thumb.edit { position: relative; cursor: default; }
+.thumb.edit.first { outline: 3px solid var(--accent); outline-offset: -3px; }
+.thumb.edit.first::after { content: none; }
+.ord-n { position: absolute; left: 6px; top: 6px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 99px; background: rgba(0,0,0,.6); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.cover-tag { position: absolute; right: 6px; top: 6px; padding: 2px 8px; border-radius: 99px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; }
+.ord-btn { width: 36px; height: 36px; border: 0; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; display: grid; place-items: center; cursor: pointer; font-size: 18px; padding: 0; }
+.ord-btn .icon { width: 18px; height: 18px; }
+.ord-btn:disabled { opacity: .25; }
+.ord-btn.star { position: absolute; right: 5px; top: 5px; color: #ffd166; }
+.ord-arrows { position: absolute; left: 0; right: 0; bottom: 5px; display: flex; justify-content: space-between; padding: 0 5px; }
