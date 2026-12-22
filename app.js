@@ -301,11 +301,18 @@ async function renderDay(date) {
     await saveDay(date, { grateful: gInputs.map((x) => x.value) });
     gStatus.textContent = `Salvato · ${fmtTime.format(Date.now())}`;
   };
+  const gFits = [];
+  const onResize = () => gFits.forEach((f) => f());
+  window.addEventListener('resize', onResize);
   const addRow = (value = '', focus = false) => {
     const n = gInputs.length + 1;
-    const input = h('input', { type: 'text', class: 'grateful-input', maxlength: 300, enterkeyhint: 'next',
+    const input = h('textarea', { rows: 1, class: 'grateful-input', maxlength: 300, enterkeyhint: 'next',
       placeholder: n === 1 ? 'Una cosa bella di oggi…' : '', 'aria-label': `Cosa per cui sei grato, numero ${n}` });
     input.value = value;
+    // Riga che va a capo da sola: la casella cresce con il testo (Invio passa alla riga dopo, non va a capo)
+    const fit = () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; };
+    gFits.push(fit);
+    input.addEventListener('input', () => { if (/\n/.test(input.value)) input.value = input.value.replace(/\s*\n+\s*/g, ' '); fit(); });
     input.addEventListener('input', () => { gDirty = true; gStatus.textContent = 'Salvataggio…'; clearTimeout(gTimer); gTimer = setTimeout(gFlush, 700); });
     input.addEventListener('blur', gFlush);
     input.addEventListener('keydown', (e) => {
@@ -316,13 +323,14 @@ async function renderDay(date) {
     });
     gInputs.push(input);
     gList.append(h('li', {}, h('span', { class: 'grateful-n', 'aria-hidden': 'true' }, `${n}.`), input));
+    requestAnimationFrame(fit);
     if (focus) input.focus();
   };
   const savedG = day?.grateful || [];
   for (let k = 0; k < Math.max(3, savedG.length); k++) addRow(savedG[k] || '');
   const gHide = () => { if (document.visibilityState === 'hidden') gFlush(); };
   document.addEventListener('visibilitychange', gHide);
-  leaveHooks.push(async () => { document.removeEventListener('visibilitychange', gHide); await gFlush(); });
+  leaveHooks.push(async () => { document.removeEventListener('visibilitychange', gHide); window.removeEventListener('resize', onResize); await gFlush(); });
 
   // --- Foto ---
   const grid = h('div', { class: 'photos' });

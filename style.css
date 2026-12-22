@@ -227,8 +227,8 @@ h1, h2 { margin: 0; font-weight: 600; }
 
 /* Oggi sono grato per */
 .grateful { list-style: none; margin: 0; padding: 0; }
-.grateful li { display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--line); }
-.grateful-n { font: 600 16px/1 var(--serif); color: var(--accent); min-width: 22px; }
-.grateful-input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: 18px/30px var(--serif); color: var(--ink); padding: 6px 0; }
+.grateful li { display: flex; align-items: flex-start; gap: 10px; border-bottom: 1px solid var(--line); }
+.grateful-n { font: 600 16px/30px var(--serif); color: var(--accent); min-width: 22px; padding-top: 6px; }
+.grateful-input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: 18px/30px var(--serif); color: var(--ink); padding: 6px 0; display: block; resize: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .grateful-input::placeholder { color: var(--muted); }
 .addrow { border: 0; background: none; color: var(--accent); font-weight: 650; font-size: 14px; padding: 12px 0 10px; cursor: pointer; }
